@@ -1,0 +1,126 @@
+#include "stm32f051x8.h"
+#include <stdint.h>
+
+#define HX_SCK     5
+
+#define DT_RF     10
+#define DT_LF      6
+#define DT_RB      4
+#define DT_LB      8
+
+volatile int32_t RF = 0;
+volatile int32_t LF = 0;
+volatile int32_t RB = 0;
+volatile int32_t LB = 0;
+volatile int32_t TOTAL = 0;
+
+int32_t RF_offset = 0;
+int32_t LF_offset = 0;
+int32_t RB_offset = 0;
+int32_t LB_offset = 0;
+
+void delay_us(uint32_t us)
+{
+    for(uint32_t i = 0; i < us * 8; i++)
+        __NOP();
+}
+
+void HX711_Init(void)
+{
+    RCC->AHBENR |= RCC_AHBENR_GPIOAEN;
+    RCC->AHBENR |= RCC_AHBENR_GPIOBEN;
+
+    // PA5 output (shared clock)
+    GPIOA->MODER &= ~(3U << (HX_SCK * 2));
+    GPIOA->MODER |=  (1U << (HX_SCK * 2));
+
+    // Inputs
+    GPIOA->MODER &= ~(3U << (DT_RF * 2));
+    GPIOA->MODER &= ~(3U << (DT_RB * 2));
+    GPIOA->MODER &= ~(3U << (DT_LB * 2));
+
+    GPIOB->MODER &= ~(3U << (DT_LF * 2));
+
+    GPIOA->BRR = (1U << HX_SCK);
+}
+
+int32_t HX711_Read(GPIO_TypeDef *port, uint8_t pin)
+{
+    uint32_t data = 0;
+
+    while(port->IDR & (1U << pin));
+
+    for(int i = 0; i < 24; i++)
+    {
+        GPIOA->BSRR = (1U << HX_SCK);
+
+        delay_us(1);
+
+        data <<= 1;
+
+        if(port->IDR & (1U << pin))
+            data++;
+
+        GPIOA->BRR = (1U << HX_SCK);
+
+        delay_us(1);
+    }
+
+    // Gain 128, Channel A
+    GPIOA->BSRR = (1U << HX_SCK);
+    delay_us(1);
+    GPIOA->BRR = (1U << HX_SCK);
+
+    if(data & 0x800000)
+        data |= 0xFF000000;
+
+    return (int32_t)data;
+}
+
+int32_t HX711_Average(GPIO_TypeDef *port,
+                      uint8_t pin,
+                      uint8_t samples)
+{
+    int64_t sum = 0;
+
+    for(uint8_t i = 0; i < samples; i++)
+    {
+        sum += HX711_Read(port, pin);
+    }
+
+    return (int32_t)(sum / samples);
+}
+
+void HX711_Tare(void)
+{
+    RF_offset = HX711_Average(GPIOA, DT_RF, 10);
+    LF_offset = HX711_Average(GPIOB, DT_LF, 10);
+    RB_offset = HX711_Average(GPIOA, DT_RB, 10);
+    LB_offset = HX711_Average(GPIOA, DT_LB, 10);
+}
+
+int main(void)
+{
+    HX711_Init();
+
+    for(volatile uint32_t i = 0; i < 1000000; i++);
+
+    HX711_Tare();
+
+    while(1)
+    {
+        RF = HX711_Average(GPIOA, DT_RF, 5) - RF_offset;
+        LF = HX711_Average(GPIOB, DT_LF, 5) - LF_offset;
+        RB = HX711_Average(GPIOA, DT_RB, 5) - RB_offset;
+        LB = HX711_Average(GPIOA, DT_LB, 5) - LB_offset;
+
+        TOTAL = RF + LF + RB + LB;
+
+        // Watch variables:
+        // RF
+        // LF
+        // RB
+        // LB
+        // TOTAL
+    }
+}
